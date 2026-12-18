@@ -7,7 +7,11 @@
 namespace urender
 {
 	class intrusive_base_model : public gtl::intrusive_base {};
+#ifndef URENDER_EXPORTS
 	class model : public intrusive_base_model {};
+#else
+	class model;
+#endif
 }
 
 namespace uphysics
