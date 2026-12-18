@@ -436,11 +436,54 @@ int compression::decompress::lz4_stream(const void* src, void* dst, int src_size
 	return src_size - src_left;
 }
 
+namespace
+{
+	constexpr size_t lz4_stream_prefix_size = 64u * 1024u;
+
+	struct lz4_stream_state
+	{
+		u8* buffer_start;
+		const u8* next_block;
+	};
+}
+
 compression::compress::lz4_stream_compressor::lz4_stream_compressor(int hc) : _data(nullptr), _hc(hc) {}
-compression::compress::lz4_stream_compressor::~lz4_stream_compressor() { if (_data) memory().main_realloc(_data, 0, 0, "lz4_stream", false); _data = nullptr; }
-void compression::compress::lz4_stream_compressor::create(const void* /*src*/) {}
-int compression::compress::lz4_stream_compressor::compress(const void* src, void* dst, int src_size) { return compression::compress::lz4(src, dst, src_size, _hc); }
-const char* compression::compress::lz4_stream_compressor::slide() { return nullptr; }
+
+compression::compress::lz4_stream_compressor::~lz4_stream_compressor()
+{
+	if (_data)
+		memory().main_realloc(_data, 0, 0, "lz4_stream", false);
+	_data = nullptr;
+}
+
+void compression::compress::lz4_stream_compressor::create(const void* src)
+{
+	R_ASSERT(src != nullptr);
+	if (!_data)
+		_data = memory().main_realloc(nullptr, sizeof(lz4_stream_state), 0, "lz4_stream", false);
+	auto* state = static_cast<lz4_stream_state*>(_data);
+	state->buffer_start = const_cast<u8*>(static_cast<const u8*>(src));
+	state->next_block = state->buffer_start;
+}
+
+int compression::compress::lz4_stream_compressor::compress(const void* src, void* dst, int src_size)
+{
+	R_ASSERT(_data != nullptr);
+	const int res = compression::compress::lz4(src, dst, src_size, _hc);
+	auto* state = static_cast<lz4_stream_state*>(_data);
+	state->next_block = static_cast<const u8*>(src) + src_size;
+	return res;
+}
+
+const char* compression::compress::lz4_stream_compressor::slide()
+{
+	R_ASSERT(_data != nullptr);
+	auto* state = static_cast<lz4_stream_state*>(_data);
+	if (state->next_block >= state->buffer_start + lz4_stream_prefix_size)
+		std::memmove(state->buffer_start, state->next_block - lz4_stream_prefix_size, lz4_stream_prefix_size);
+	state->next_block = state->buffer_start + lz4_stream_prefix_size;
+	return reinterpret_cast<const char*>(state->next_block);
+}
 
 u32 compression::compress::qlz_maxsize(u32 src_size) { return src_size + 400; }
 
